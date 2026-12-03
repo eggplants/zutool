@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TypeVar
 
 import requests
@@ -33,7 +34,27 @@ CONFIRMED_OTENKI_ASP_CITY_CODES = [
     "47201",
 ]
 
+WEATHER_TOKEN_HEADER = "X-Zutool-Weather"  # noqa: S105
+_WEATHER_TOKEN_PATTERN = re.compile(r'ZUTOOL_WEATHER_TOKEN\s*=\s*"([^"]+)"')
+
 _TModel = TypeVar("_TModel", bound=BaseModel)
+
+
+def __get_weather_token(ses: requests.Session) -> str:
+    """Fetch a short-lived token embedded in the top page.
+
+    `/getweatherstatus` responds with 403 unless this token is sent.
+    """
+    res = ses.get(
+        BASE_URL.removesuffix("/api") + "/",
+        timeout=TIMEOUT,
+        headers={"User-Agent": UA},
+    )
+    m = _WEATHER_TOKEN_PATTERN.search(res.text)
+    if m is None:
+        msg = "weather token is not found in the top page"
+        raise ValueError(res.status_code, msg)
+    return m.group(1)
 
 
 def __get(
@@ -51,10 +72,13 @@ def __get(
             headers={"User-Agent": UA},
         )
         SetWeatherPointResponse.model_validate_json(res.text)
+    headers = {"User-Agent": UA, "Accept": "application/json"}
+    if model == GetWeatherStatusResponse:
+        headers[WEATHER_TOKEN_HEADER] = __get_weather_token(ses)
     res = ses.get(
         f"{BASE_URL}{path}/{param}",
         timeout=TIMEOUT,
-        headers={"User-Agent": UA},
+        headers=headers,
     )
     if res.status_code == 200:  # noqa: PLR2004
         try:
